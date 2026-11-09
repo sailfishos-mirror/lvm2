@@ -98,7 +98,8 @@ Write log messages from this level up to syslog.
 .
 .TP
 .BR -g | --gl-type " " sanlock | dlm
-Set global lock type to be sanlock or dlm.
+Accepted but unused: the global lock type is determined by the shared
+VGs, which must all use the same lock type.
 .
 .TP
 .BR -i | --host-id\ \c
@@ -247,6 +248,10 @@ directly.
 When using lvmlockd in a cluster which already uses corosync and
 dlm, then the dlm lock type should be used for shared VGs.  Otherwise,
 using sanlock is usually more straightforward.
+.P
+All shared VGs used by a host must use the same lock type; mixing
+shared VGs with different lock types (dlm and sanlock) on one host is
+not supported, and restricts updates to global devices.
 .P
 Details on starting or setting up each lock manager are outside the
 scope of LVM. sanlock can usually be started with a simple
