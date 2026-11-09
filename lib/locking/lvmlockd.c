@@ -2689,6 +2689,8 @@ static int _lockd_global(struct cmd_context *cmd, const char *def_mode,
 		log_error("Start a lock manager, lvmlockd did not find one running.");
 
 	if (result == -ENOLS ||
+	    result == -EGMMIX ||
+	    result == -EGLTMIX ||
 	    result == -ESTARTING ||
 	    result == -EVGKILLED ||
 	    result == -ELOCKIO ||
@@ -2707,6 +2709,10 @@ static int _lockd_global(struct cmd_context *cmd, const char *def_mode,
 				log_error("Global lock failed: lockspace is starting");
 			else if (result == -ENOLS)
 				log_error("Global lock failed: check that global lockspace is started");
+			else if (result == -EGMMIX)
+				log_error("Global lock failed: global mode conflicts with the mode in use by lvmlockd");
+			else if (result == -EGLTMIX)
+				log_error("Global lock failed: shared VGs use different lock types; all shared VGs must use one lock type");
 			else if (result == -ELOCKIO)
 				log_error("Global lock failed: storage errors for sanlock leases");
 			else if (result == -EIOTIMEOUT)
