@@ -47,6 +47,15 @@ if [ -z "$HOSTID" ]; then
 fi
 GLOBAL_KEY=$(printf '0x100000000000%04x' "$HOSTID")
 
+# lvm runs lvmpersist with --quiet, so results are only printed to
+# syslog: check that the global PR was taken and released there.
+check_syslog() {
+    node1 "journalctl --no-pager -n 100 | grep -q \"$1\"" || {
+        echo "ERROR: lvmpersist result not found in journal: $1"
+        exit 1
+    }
+}
+
 # a foreign PR key from node2 (a generation 0 key that no node derives)
 FOREIGN_KEY=0x1000000000000009
 
@@ -61,8 +70,8 @@ node1 "lvmpersist read-keys --device $dev1 | grep -q 'keys: none'"
 node1 "lvmpersist read-keys --device $dev2 | grep -q 'keys: none'"
 
 node1 "pvcreate -y $dev1 $dev2 2>&1" > out
-grep -q "started.*with key $GLOBAL_KEY" out
-grep -q "stopped.*with key $GLOBAL_KEY" out
+check_syslog "lvmpersist: started.*with key $GLOBAL_KEY"
+check_syslog "lvmpersist: stopped.*with key $GLOBAL_KEY"
 node1 "lvmpersist read-keys --device $dev1 | grep -q 'keys: none'"
 node1 "lvmpersist read-keys --device $dev2 | grep -q 'keys: none'"
 node1 pvs $dev1 $dev2
@@ -70,8 +79,8 @@ node1 pvs $dev1 $dev2
 echo "== Test 2: pvremove takes and releases the global PR =="
 
 node1 "pvremove -y $dev1 $dev2 2>&1" > out
-grep -q "started.*with key $GLOBAL_KEY" out
-grep -q "stopped.*with key $GLOBAL_KEY" out
+check_syslog "lvmpersist: started.*with key $GLOBAL_KEY"
+check_syslog "lvmpersist: stopped.*with key $GLOBAL_KEY"
 node1 "lvmpersist read-keys --device $dev1 | grep -q 'keys: none'"
 node1 not pvs $dev1
 
@@ -124,14 +133,14 @@ echo "== Test 6: vgcreate --setpersist --persist start with full =="
 # exclusive access.)  --persist start is required for the transfer: with
 # --setpersist y alone the global PR is simply released on unlock.
 node1 "vgcreate --setpersist y --persist start testvg $dev1 $dev2 2>&1" > out
-grep -q "started.*with key $GLOBAL_KEY" out
+check_syslog "lvmpersist: started testvg with key $GLOBAL_KEY"
 
 node1 "lvmpersist check-key --key $GLOBAL_KEY --device $dev1"
 node1 "lvmpersist check-key --key $GLOBAL_KEY --device $dev2"
 node1 "lvmpersist read-reservation --device $dev1 | grep -q WE"
 
 node1 "vgremove -y testvg 2>&1" > out
-grep -q "stopped.*with key $GLOBAL_KEY" out
+check_syslog "lvmpersist: stopped testvg with key $GLOBAL_KEY"
 node1 "lvmpersist read-keys --device $dev1 | grep -q 'keys: none'"
 
 node1 pvremove -y $dev1 $dev2

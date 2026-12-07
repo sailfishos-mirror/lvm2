@@ -43,6 +43,15 @@ set_pr() {
 node1 'sed -i -e "/pr_key/d" -e "/host_id/d" -e "/local {/a\\    pr_key = \"0xaa11\"" /etc/lvm/lvmlocal.conf'
 node1 "lvmconfig local/pr_key | grep -q 'pr_key=\"0xaa11\"'"
 
+# lvm runs lvmpersist with --quiet, so results are only printed to
+# syslog: check that PR was started and stopped there.
+check_syslog() {
+    node1 "journalctl --no-pager -n 100 | grep -q \"$1\"" || {
+        echo "ERROR: lvmpersist result not found in journal: $1"
+        exit 1
+    }
+}
+
 # clear leftover labels
 node1 "dd if=/dev/zero of=$dev1 bs=1M count=2"
 node1 "dd if=/dev/zero of=$dev2 bs=1M count=2"
@@ -106,12 +115,12 @@ node1 "not lvcreate -y -l1 testvg 2>&1" > out
 grep -q "Cannot access VG testvg without persistent reservation" out
 
 node1 "vgchange --persist start testvg 2>&1" > out
-grep -q "started.*with key 0xaa11" out
+check_syslog "lvmpersist: started testvg with key 0xaa11"
 node1 "lvcreate -y -l1 -n lv1 testvg"
 node1 "lvmpersist check-key --key 0xaa11 --device $dev1"
 
 node1 "vgremove -y testvg 2>&1" > out
-grep -q "stopped.*with key 0xaa11" out
+check_syslog "lvmpersist: stopped testvg with key 0xaa11"
 node1 "lvmpersist read-keys --device $dev1 | grep -q 'keys: none'"
 
 # an explicit --setpersist n wins over the policy default
@@ -167,7 +176,7 @@ node1 "lvmpersist check-key --key 0xaa11 --device $dev1"
 node1 "lvcreate -y -l1 -n lv1 testvg"
 
 node1 "vgremove -y testvg 2>&1" > out
-grep -q "stopped.*with key 0xaa11" out
+check_syslog "lvmpersist: stopped testvg with key 0xaa11"
 node1 "lvmpersist read-keys --device $dev1 | grep -q 'keys: none'"
 
 node1 "dd if=/dev/zero of=$dev1 bs=1M count=2"
