@@ -36,6 +36,24 @@
 #include <assert.h>
 
 /*
+ * format_t10_id() can emit two bytes in one loop iteration (underscore +
+ * character) after a single _id_output_full() check; one reserved byte
+ * absorbs that extra write.  The second ensures the byte just past the last
+ * written position is never touched, so callers that pre-zero their buffer
+ * get a NUL-terminated result without the formatters writing one explicitly.
+ */
+#define VPD_ID_RESERVED_BYTES	2
+
+/* id_size value meaning a descriptor did not produce an id. */
+#define VPD_NO_ID		(-1)
+
+static bool _id_output_full(size_t out_bytes, unsigned j)
+{
+	return out_bytes < VPD_ID_RESERVED_BYTES ||
+	       j >= out_bytes - VPD_ID_RESERVED_BYTES;
+}
+
+/*
  * Remove leading spaces.
  * Remove trailing spaces.
  * Replace each space with underscore.
@@ -43,11 +61,14 @@
  */
 int format_general_id(const char *in, size_t in_bytes, unsigned char *out, size_t out_bytes)
 {
-	const char *end;
-	size_t end_bytes = strlen(in);
+	const char *end, *nul;
+	size_t end_bytes;
 	int retlen = 0;
 	unsigned j = 0;
 	unsigned i;
+
+	nul = memchr(in, '\0', in_bytes);
+	end_bytes = nul ? (size_t) (nul - in) : in_bytes;
 
 	if (!end_bytes)
 		return 0;
@@ -59,9 +80,7 @@ int format_general_id(const char *in, size_t in_bytes, unsigned char *out, size_
 	}
 
 	for (i = 0; i < end_bytes; i++) {
-		if (!in[i])
-			break;
-		if (j >= (out_bytes - 2))
+		if (_id_output_full(out_bytes, j))
 			break;
 		/* skip leading spaces */
 		if (!retlen && (in[i] == ' '))
@@ -98,7 +117,7 @@ int format_t10_id(const unsigned char *in, size_t in_bytes, unsigned char *out, 
 	for (i = 0; i < in_bytes; i++) {
 		if (!in[i])
 			break;
-		if (j >= (out_bytes - 2))
+		if (_id_output_full(out_bytes, j))
 			break;
 		/* skip leading spaces */
 		if (!retlen && (in[i] == ' '))
@@ -155,6 +174,42 @@ static uint8_t _vpd_descriptor_id_size(const unsigned char *d,
 	return id_size;
 }
 
+static const uint8_t _eui_sizes[] = { 8, 12, 16 };
+static const uint8_t _naa_sizes[] = { 8, 16 };
+
+/*
+ * Hex-encode cur_id_size bytes from cur_id_str, format the result as
+ * "<prefix><hex>", and add it to ids with scsi_type, provided cur_id_size
+ * matches one of the n_valid entries in valid_sizes.  Returns the formatted
+ * id length on success, VPD_NO_ID if the size is not in the valid set or
+ * the format call fails.
+ */
+static int _parse_hex_id(const char *prefix, int scsi_type,
+			  const unsigned char *cur_id_str, uint8_t cur_id_size,
+			  const uint8_t *valid_sizes, unsigned n_valid,
+			  struct dm_list *ids)
+{
+	char id[ID_BUFSIZE];
+	unsigned char tmp_str[ID_BUFSIZE];
+	unsigned i;
+	int id_size;
+
+	for (i = 0; i < n_valid; i++) {
+		if (cur_id_size != valid_sizes[i])
+			continue;
+		memset(tmp_str, 0, sizeof(tmp_str));
+		_to_hex(cur_id_str, (int)cur_id_size, tmp_str, ID_BUFSIZE);
+		id_size = snprintf(id, ID_BUFSIZE, "%s%s", prefix, tmp_str);
+		if (id_size < 0)
+			return VPD_NO_ID;
+		if (id_size >= ID_BUFSIZE)
+			id_size = ID_BUFSIZE - 1;
+		dev_add_scsi_wwid(id, scsi_type, ids);
+		return id_size;
+	}
+	return VPD_NO_ID;
+}
+
 /*
  * based on linux kernel function
  */
@@ -164,20 +219,25 @@ int parse_vpd_ids(const unsigned char *vpd_data, int vpd_datalen, struct dm_list
 	unsigned char tmp_str[ID_BUFSIZE];
 	const unsigned char *d, *cur_id_str;
 	const unsigned char *vpd_end = vpd_data + vpd_datalen;
-	int id_size = -1;
+	int id_size = VPD_NO_ID;
 	int type;
-	uint8_t cur_id_size = 0;
+	uint8_t cur_id_size;
 
 	for (d = vpd_data + 4;
 	     d + 4 <= vpd_end;
 	     d += d[3] + 4) {
 		memset(id, 0, ID_BUFSIZE);
 		memset(tmp_str, 0, sizeof(tmp_str));
+		id_size = VPD_NO_ID;
+
+		cur_id_size = _vpd_descriptor_id_size(d, vpd_end);
+		/* a descriptor with no payload cannot provide an id */
+		if (!cur_id_size)
+			continue;
 
 		switch (d[1] & 0xf) {
 		case 0x1:
 			/* T10 Vendor ID */
-			cur_id_size = _vpd_descriptor_id_size(d, vpd_end);
 			cur_id_str = d + 4;
 			format_t10_id(cur_id_str, cur_id_size, tmp_str, sizeof(tmp_str));
 			id_size = snprintf(id, ID_BUFSIZE, "t10.%s", tmp_str);
@@ -189,55 +249,18 @@ int parse_vpd_ids(const unsigned char *vpd_data, int vpd_datalen, struct dm_list
 			break;
 		case 0x2:
 			/* EUI-64 */
-			cur_id_size = _vpd_descriptor_id_size(d, vpd_end);
-			cur_id_str = d + 4;
-			switch (cur_id_size) {
-			case 8:
-				_to_hex(cur_id_str, 8, tmp_str, sizeof(tmp_str));
-				id_size = snprintf(id, ID_BUFSIZE, "eui.%s", tmp_str);
-				break;
-			case 12:
-				_to_hex(cur_id_str, 12, tmp_str, sizeof(tmp_str));
-				id_size = snprintf(id, ID_BUFSIZE, "eui.%s", tmp_str);
-				break;
-			case 16:
-				_to_hex(cur_id_str, 16, tmp_str, sizeof(tmp_str));
-				id_size = snprintf(id, ID_BUFSIZE, "eui.%s", tmp_str);
-				break;
-			default:
-				break;
-			}
-			if (id_size < 0)
-				break;
-			if (id_size >= ID_BUFSIZE)
-				id_size = ID_BUFSIZE - 1;
-			dev_add_scsi_wwid(id, 2, ids);
+			id_size = _parse_hex_id("eui.", 2, d + 4, cur_id_size,
+						_eui_sizes, DM_ARRAY_SIZE(_eui_sizes),
+						ids);
 			break;
 		case 0x3:
 			/* NAA */
-			cur_id_size = _vpd_descriptor_id_size(d, vpd_end);
-			cur_id_str = d + 4;
-			switch (cur_id_size) {
-			case 8:
-				_to_hex(cur_id_str, 8, tmp_str, sizeof(tmp_str));
-				id_size = snprintf(id, ID_BUFSIZE, "naa.%s", tmp_str);
-				break;
-			case 16:
-				_to_hex(cur_id_str, 16, tmp_str, sizeof(tmp_str));
-				id_size = snprintf(id, ID_BUFSIZE, "naa.%s", tmp_str);
-				break;
-			default:
-				break;
-			}
-			if (id_size < 0)
-				break;
-			if (id_size >= ID_BUFSIZE)
-				id_size = ID_BUFSIZE - 1;
-			dev_add_scsi_wwid(id, 3, ids);
+			id_size = _parse_hex_id("naa.", 3, d + 4, cur_id_size,
+						_naa_sizes, DM_ARRAY_SIZE(_naa_sizes),
+						ids);
 			break;
 		case 0x8:
 			/* SCSI name string */
-			cur_id_size = _vpd_descriptor_id_size(d, vpd_end);
 			cur_id_str = d + 4;
 			memcpy(id, cur_id_str, cur_id_size);
 			id_size = cur_id_size;
