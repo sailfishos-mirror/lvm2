@@ -48,6 +48,7 @@ void lockfile_tests(struct dm_list *all_tests);
 void metadata_security_tests(struct dm_list *all_tests);
 void mountinfo_tests(struct dm_list *all_tests);
 void parse_rx_tests(struct dm_list *all_tests);
+void parse_vpd_tests(struct dm_list *all_tests);
 void percent_tests(struct dm_list *all_tests);
 void radix_tree_tests(struct dm_list *all_tests);
 void raid_region_tests(struct dm_list *all_tests);
@@ -84,6 +85,7 @@ static inline void register_all_tests(struct dm_list *all_tests)
 	metadata_security_tests(all_tests);
 	mountinfo_tests(all_tests);
 	parse_rx_tests(all_tests);
+	parse_vpd_tests(all_tests);
 	percent_tests(all_tests);
 	radix_tree_tests(all_tests);
 	raid_region_tests(all_tests);
