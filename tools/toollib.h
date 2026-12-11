@@ -28,8 +28,7 @@ int become_daemon(struct cmd_context *cmd, int skip_lvm);
  * The devs_* functions that check devs mark a dev that fails with "failed" and
  * log why, then return 0 after checking all devs.  A command that requires all
  * devs fails.  A command that can use some of the devs continues with the devs
- * that have not failed.  The devs_* functions skip failed devs.  A failed dev
- * stays in the list so that it can still be released by unlock_global_devs.
+ * that have not failed.  The devs_* functions skip failed devs.
  * (dev is NULL for an arg that did not resolve to a device.)
  */
 struct device_arg {
@@ -37,6 +36,14 @@ struct device_arg {
 	const char *name;
 	struct device *dev;
 	unsigned failed : 1;
+
+	/*
+	 * The dev was included in the global lock or PR claim taken by
+	 * lock_global_dev_args, and is released by unlock_global_dev_args,
+	 * even if it fails a check after the claim (particularly the
+	 * post-protection reread.)
+	 */
+	unsigned claimed : 1;
 
 	/*
 	 * An existing orphan PV that the command uses as it is,
@@ -273,6 +280,8 @@ int vgcreate_user_prompt(struct cmd_context *cmd, struct dm_list *devs, int *rep
 int dev_args_pv_orphans_read(struct cmd_context *cmd, struct dm_list *devs, struct dm_list *pvs);
 int dev_args_to_device_list(struct cmd_context *cmd, struct dm_list *dev_args,
 			    struct dm_list *dev_list, int skip_failed);
+int dev_args_claimed_to_device_list(struct cmd_context *cmd, struct dm_list *dev_args,
+				     struct dm_list *dev_list);
 int dev_args_all_pv_orphans(struct dm_list *devs);
 int dev_args_all_vg_members(struct dm_list *devs);
 int lock_global_dev_args(struct cmd_context *cmd, struct dm_list *devs);

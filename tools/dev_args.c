@@ -99,6 +99,23 @@ int dev_args_to_device_list(struct cmd_context *cmd, struct dm_list *dev_args,
 	return 1;
 }
 
+int dev_args_claimed_to_device_list(struct cmd_context *cmd, struct dm_list *dev_args,
+				    struct dm_list *dev_list)
+{
+	struct device_arg *da;
+
+	dm_list_init(dev_list); /* struct device_list */
+
+	dm_list_iterate_items(da, dev_args) {
+		if (!da->dev || !da->claimed)
+			continue;
+		if (!device_list_add(cmd->mem, dev_list, da->dev))
+			return_0;
+	}
+
+	return 1;
+}
+
 static void _dev_args_fail_all(struct dm_list *devs)
 {
 	struct device_arg *da;
@@ -298,14 +315,14 @@ int dev_args_all_vg_members(struct dm_list *devs)
 int lock_global_dev_args(struct cmd_context *cmd, struct dm_list *dev_args)
 {
 	struct dm_list dev_list;
+	struct device_arg *da;
 
 	/*
 	 * Only take PR on the devs that have not failed a check: taking PR on
 	 * a dev that failed (e.g. it is in use by a VG) would block writes
 	 * from another host for the duration of the command.  Devs that fail
-	 * after the lock is taken (the post-protection reread) do get PR
-	 * registered and are released by unlock_global_dev_args, which uses
-	 * all the devs (stopping PR on a dev without our key is a no-op.)
+	 * after the lock have a registered PR, and are still released by
+	 * unlock_global_dev_args ("claimed" indicates those to unlock.)
 	 */
 	if (!dev_args_to_device_list(cmd, dev_args, &dev_list, 1))
 		return_0;
@@ -315,14 +332,22 @@ int lock_global_dev_args(struct cmd_context *cmd, struct dm_list *dev_args)
 		return 1;
 	}
 
-	return lock_global_devs(cmd, &dev_list);
+	if (!lock_global_devs(cmd, &dev_list))
+		return_0;
+
+	dm_list_iterate_items(da, dev_args) {
+		if (da->dev && !da->failed)
+			da->claimed = 1;
+	}
+
+	return 1;
 }
 
 int unlock_global_dev_args(struct cmd_context *cmd, struct dm_list *dev_args)
 {
 	struct dm_list dev_list;
 
-	if (!dev_args_to_device_list(cmd, dev_args, &dev_list, 0))
+	if (!dev_args_claimed_to_device_list(cmd, dev_args, &dev_list))
 		return_0;
 
 	return unlock_global_devs(cmd, &dev_list);
