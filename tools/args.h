@@ -44,7 +44,8 @@ arg(adddev_ARG, '\0', "adddev", pv_VAL, 0, 0,
     "Add a device to the devices file.\n")
 
 arg(addid_ARG, '\0', "addid", string_VAL, 0, 0,
-    "Find the device with the given device_id and add it to the devices file.\n")
+    "Find the device with the given device ID and add it to the devices file.\n"
+    "(If multiple devices share a device ID use --adddev.)\n")
 
 arg(addpvid_ARG, '\0', "addpvid", string_VAL, 0, 0,
     "Find a device with the PVID and add the device to the devices file.\n")
@@ -217,7 +218,8 @@ arg(deldev_ARG, '\0', "deldev", string_VAL, 0, 0,
     "When used with --deviceidtype, --deldev specifies a device id.\n")
 
 arg(delid_ARG, '\0', "delid", string_VAL, 0, 0,
-    "Remove the device with the specified device ID from the devices file.\n")
+    "Remove the device with the specified device ID from the devices file.\n"
+    "(If multiple entries share a device ID use --deldev.)\n")
 
 arg(delnotfound_ARG, '\0', "delnotfound", 0, 0, 0,
     "Remove devices file entries with no matching device.\n")

@@ -2164,12 +2164,21 @@ id_done:
 		} else {
 			int ret1, ret2;
 			dev_t devt1, devt2;
-			/* Check if both entries are partitions of the same device. */
+			/*
+			 * Check if both entries are partitions of the same
+			 * device, or if one entry is the whole device that
+			 * the other is a partition of.  A partition shares
+			 * the device_id of the whole device, and separate
+			 * entries for both are allowed.
+			 */
 			ret1 = dev_get_primary_dev(cmd->dev_types, dev, &devt1);
 			ret2 = dev_get_primary_dev(cmd->dev_types, du_devid->dev, &devt2);
-			if ((ret1 == 2) && (ret2 == 2) && (devt1 == devt2)) {
-				log_debug("Using separate entries for partitions of same device %s part %d %s part %d.",
-					  dev_name(dev), part, dev_name(du_devid->dev), du_devid->part);
+			if ((ret1 == 2) && ((ret2 == 1) || (ret2 == 2)) && (devt1 == devt2)) {
+				log_debug("Using separate entries for %s part %d and %s of the same device.",
+					  dev_name(dev), part, dev_name(du_devid->dev));
+			} else if ((ret1 == 1) && (ret2 == 2) && (devt1 == devt2)) {
+				log_warn("WARNING: Adding whole device %s with idname %s which is already used for its partition %s.",
+					 dev_name(dev), id->idname, dev_name(du_devid->dev));
 			} else {
 				log_warn("WARNING: Adding device %s with idname %s which is already used for %s.",
 					 dev_name(dev), id->idname, dev_name(du_devid->dev));
@@ -3059,25 +3068,34 @@ static void _get_devs_with_serial_numbers(struct cmd_context *cmd, struct dm_lis
 	dev_iter_destroy(iter);
 }
 
-struct device *device_id_system_find(struct cmd_context *cmd, const char *find_idname, uint16_t find_idtype)
+/*
+ * Find all devices on the system with the given device_id.
+ *
+ * The device_id of a whole device is shared with the partitions of the
+ * device (the partitions use the device_id of the whole device), so
+ * multiple devices may match a single device_id: the whole device and
+ * its partitions.  All matching devices are returned in found_devs so
+ * that the caller can distinguish between the whole device and its
+ * partitions.
+ */
+int device_id_system_find_devs(struct cmd_context *cmd, const char *find_idname,
+			       uint16_t find_idtype, struct dm_list *found_devs)
 {
 	struct dev_iter *iter;
 	struct device *dev;
-	struct device *dev_found = NULL;
+	struct device_list *devl;
 	struct dev_id *id;
 	const char *idname;
 
 	if (!(iter = dev_iter_create(NULL, 0)))
-		return NULL;
+		return_0;
 	while ((dev = dev_iter_get(cmd, iter))) {
 		dm_list_iterate_items(id, &dev->ids) {
 			if (id->idtype == find_idtype) {
 				if (!id->idname)
 					goto next_dev;
-				if (!strcmp(id->idname, find_idname)) {
-					dev_found = dev;
-					goto out;
-				}
+				if (!strcmp(id->idname, find_idname))
+					goto add_dev;
 			}
 		}
 
@@ -3094,17 +3112,22 @@ struct device *device_id_system_find(struct cmd_context *cmd, const char *find_i
 		if ((idname = device_id_system_read(cmd, dev, find_idtype))) {
 			if (!strcmp(idname, find_idname)) {
 				free((char *)idname);
-				dev_found = dev;
-				goto out;
+				goto add_dev;
 			}
 			free((char *)idname);
 		}
+		continue;
+
+ add_dev:
+		if (!(devl = dm_pool_zalloc(cmd->mem, sizeof(*devl))))
+			goto next_dev;
+		devl->dev = dev;
+		dm_list_add(found_devs, &devl->list);
  next_dev:
 		continue;
 	}
- out:
 	dev_iter_destroy(iter);
-	return dev_found;
+	return 1;
 }
 
 int device_id_system_list(struct cmd_context *cmd, struct device *dev, uint16_t check_idtype)

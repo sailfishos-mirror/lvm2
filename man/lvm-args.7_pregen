@@ -79,7 +79,8 @@ Used by: \fBlvmdevices\fP
 .
 .TP
 \fB--addid\fP \fIString\fP
-Find the device with the given device_id and add it to the devices file.
+Find the device with the given device ID and add it to the devices file.
+(If multiple devices share a device ID use --adddev.)
 .br
 Used by: \fBlvmdevices\fP
 .
@@ -450,6 +451,7 @@ Used by: \fBlvmdevices\fP
 .TP
 \fB--delid\fP \fIString\fP
 Remove the device with the specified device ID from the devices file.
+(If multiple entries share a device ID use --deldev.)
 .br
 Used by: \fBlvmdevices\fP
 .

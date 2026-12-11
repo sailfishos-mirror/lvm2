@@ -933,29 +933,74 @@ int lvmdevices(struct cmd_context *cmd, int argc, char **argv)
 
 	if (arg_is_set(cmd, addid_ARG) && arg_is_set(cmd, deviceidtype_ARG)) {
 		const char *idname = arg_str_value(cmd, addid_ARG, NULL);
+		struct device *dev_part = NULL, *dev_whole = NULL;
+		int part_count = 0, whole_count = 0;
 		uint16_t idtype;
 
 		deviceidtype = arg_str_value(cmd, deviceidtype_ARG, NULL);
+
+		if (!idname || !strlen(idname))
+			goto_bad;
 
 		if (!(idtype = idtype_from_str(deviceidtype))) {
 			log_error("Unknown device_id type %s", deviceidtype);
 			goto bad;
 		}
 
-		if ((du = get_du_for_device_id(cmd, idtype, idname))) {
-			log_print("The device_id is already added for %s.", dev_name(du->dev));
-			goto out;
-		}
+		/* idname may match multiple devs, e.g. partitions */
+		if (!device_id_system_find_devs(cmd, idname, idtype, &found_devs))
+			goto_bad;
 
-		if (!(dev = device_id_system_find(cmd, idname, idtype))) {
+		if (dm_list_empty(&found_devs)) {
 			log_error("No device found with the specified device_id.");
 			goto bad;
+		}
+
+		dm_list_iterate_items(devl, &found_devs) {
+			int part;
+			if (!dev_get_partition_number(devl->dev, &part)) {
+				log_error("Failed to get partition number for %s.",
+					  dev_name(devl->dev));
+				goto bad;
+			}
+			if (part) {
+				part_count++;
+				dev_part = devl->dev;
+			} else {
+				whole_count++;
+				dev_whole = devl->dev;
+			}
+		}
+
+		if (whole_count > 1) {
+			log_error("Multiple devices have device_id %s %s, use --adddev.",
+				  deviceidtype, idname);
+			goto bad;
+		}
+		if (part_count > 1) {
+			log_error("Multiple partitions have device_id %s %s, use --adddev.",
+				  deviceidtype, idname);
+			goto bad;
+		}
+
+		dev = part_count ? dev_part : dev_whole;
+
+		if ((du = get_du_for_devname(cmd, dev_name(dev)))) {
+			log_print("Device %s is already in the devices file.", dev_name(dev));
+			goto out;
 		}
 
 		if (!label_scan_setup_blkio())
 			goto_bad;
 		if (!label_read_pvid(dev, NULL))
 			log_warn("WARNING: failed to read PVID from %s", dev_name(dev));
+
+		cmd->filter_deviceid_skip = 1;
+
+		if (!cmd->filter->passes_filter(cmd, cmd->filter, dev, NULL)) {
+			log_warn("WARNING: Adding device %s that is excluded: %s.",
+				 dev_name(dev), dev_filtered_reason(dev));
+		}
 
 		if (!device_id_add(cmd, dev, dev->pvid, deviceidtype, NULL, 1))
 			goto_bad;
@@ -1026,6 +1071,7 @@ int lvmdevices(struct cmd_context *cmd, int argc, char **argv)
 		const char *idtype_str = arg_str_value(cmd, deviceidtype_ARG, NULL);
 		const char *idname = NULL;
 		uint16_t idtype;
+		int match_count = 0;
 
 		if (arg_is_set(cmd, delid_ARG) && idtype_str)
 			idname = arg_str_value(cmd, delid_ARG, NULL);
@@ -1045,8 +1091,22 @@ int lvmdevices(struct cmd_context *cmd, int argc, char **argv)
 		if (!strncmp(idname, "/dev/", 5))
 			log_warn("WARNING: To remove a device by name, use --deldev without --deviceidtype.");
 
-		if (!(du = get_du_for_device_id(cmd, idtype, idname))) {
+		/* idname may match multiple entries, e.g. partitions */
+		dm_list_iterate_items(du2, &cmd->use_devices) {
+			if (!du2->idname || (du2->idtype != idtype) || strcmp(du2->idname, idname))
+				continue;
+			match_count++;
+			du = du2;
+		}
+
+		if (!match_count) {
 			log_error("No devices file entry with device id %s %s.", idtype_str, idname);
+			goto_bad;
+		}
+
+		if (match_count > 1) {
+			log_error("Multiple devices file entries have device_id %s %s, use --deldev <devname> without --deviceidtype.",
+				  idtype_str, idname);
 			goto_bad;
 		}
 

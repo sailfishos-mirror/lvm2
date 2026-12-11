@@ -45,7 +45,8 @@ void device_ids_check_serial(struct cmd_context *cmd, struct dm_list *scan_devs,
 void device_ids_search(struct cmd_context *cmd, struct dm_list *new_devs,
 		       int all_ids, int noupdate, int *update_needed);
 char *device_id_system_read(struct cmd_context *cmd, struct device *dev, uint16_t idtype);
-struct device *device_id_system_find(struct cmd_context *cmd, const char *find_idname, uint16_t find_idtype);
+int device_id_system_find_devs(struct cmd_context *cmd, const char *find_idname,
+			       uint16_t find_idtype, struct dm_list *found_devs);
 int device_id_system_list(struct cmd_context *cmd, struct device *dev, uint16_t check_idtype);
 
 void device_id_update_vg_uuid(struct cmd_context *cmd, struct volume_group *vg, struct id *old_vg_id);
