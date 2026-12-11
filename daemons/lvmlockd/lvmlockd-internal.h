@@ -393,10 +393,10 @@ static inline int list_empty(const struct list_head *head)
 #endif
 
 /*
- * daemon_global_type is set once, from the configured global lock type or
- * the first shared VG.  All shared VGs use that same lock type.  For dlm
- * and idm, daemon_global_name is set with the type and is permanent.  For
- * sanlock, it is the lockspace containing the enabled global lock and can
+ * daemon_global_type is set once, from the first shared VG (or lock
+ * manager) seen, since all shared VGs must use the same lock type.
+ * For dlm and idm, daemon_global_name is set with the type and is permanent.
+ * For sanlock, it is the lockspace containing the enabled global lock and can
  * change when the global lock is moved.
  *
  * The global mode/type/name are not dynamic: they change only on rare

@@ -353,6 +353,13 @@ static pthread_mutex_t log_mutex;
 static int syslog_priority = LOG_SYSLOG_PRIO;
 
 /*
+ * Old option, now unused/ignored, global lock type is
+ * determined by the lock type of the shared VGs seen
+ * by commands (all must be of one type.)
+ */
+static const char *optarg_gl_type;
+
+/*
  * Structure pools to avoid repeated malloc/free.
  */
 #define MAX_UNUSED_ACTION 64
@@ -5737,7 +5744,7 @@ static int daemon_global_check(struct action *act)
 {
 	char ls_name[MAX_NAME+1] = { 0 };
 	int unlock = (act->op == LD_OP_LOCK && act->mode == LD_LK_UN);
-	int cur_mode;
+	int cur_mode, cur_type;
 	int rv;
 
 	/* Unlock finds the resource that was locked, enable/disable use a specific lockspace. */
@@ -5756,15 +5763,28 @@ static int daemon_global_check(struct action *act)
 	}
 
 	/*
-	 * Copy the mode before calling lockspaces_empty(), which takes
+	 * Copy the mode and type before calling lockspaces_empty(), which takes
 	 * lockspaces_mutex: daemon_global_mutex must not be held across it.
 	 */
-	daemon_global_get(&cur_mode, NULL, NULL);
+	daemon_global_get(&cur_mode, &cur_type, NULL);
 
 	if (cur_mode != GM0 && cur_mode != act->global_mode && !lockspaces_empty()) {
 		log_error("global lock request mode %d conflicts with global mode %d in use",
 			  act->global_mode, cur_mode);
 		return -EGMMIX;
+	}
+
+	/*
+	 * Shared VGs of different lock types are not supported: all shared
+	 * VGs must use the same lock type.  The lock type in the request is
+	 * from the command's scan of its shared VGs.  Refuse the request if
+	 * it conflicts with the global lock type in use, rather than taking
+	 * the global lock from a different lockspace than the command sees.
+	 */
+	if (act->lm_type > 0 && cur_type > 0 && act->lm_type != cur_type && !lockspaces_empty()) {
+		log_error("global lock request for lock type %s conflicts with global lock type %s in use",
+			  lm_str(act->lm_type), lm_str(cur_type));
+		return -EGLTMIX;
 	}
 
 	return 0;
@@ -8178,8 +8198,6 @@ static void usage(char *prog, FILE *file)
 	fprintf(file, "        Set path to the adopt file. [%s]\n", LVMLOCKD_ADOPT_FILE);
 	fprintf(file, "  --syslog-priority | -S err|warning|debug\n");
 	fprintf(file, "        Write log messages from this level up to syslog. [%s]\n", _syslog_num_to_name(LOG_SYSLOG_PRIO));
-	fprintf(file, "  --gl-type | -g <str>\n");
-	fprintf(file, "        Set global lock type to be dlm|sanlock.\n");
 	fprintf(file, "  --host-id | -i <num>\n");
 	fprintf(file, "        Set the local sanlock host id.\n");
 	fprintf(file, "  --host-id-file | -F <path>\n");
@@ -8225,7 +8243,6 @@ int main(int argc, char *argv[])
 
 	while (1) {
 		int c;
-		int lm;
 		int option_index = 0;
 
 		c = getopt_long(argc, argv, "hVTfDp:s:l:g:S:I:A:o:",
@@ -8269,17 +8286,7 @@ int main(int argc, char *argv[])
 			ds.socket_path = strdup(optarg);
 			break;
 		case 'g':
-			lm = str_to_lm(optarg);
-			if (lm == LD_LM_DLM && lm_support_dlm())
-				daemon_global_set_type(LD_LM_DLM);
-			else if (lm == LD_LM_SANLOCK && lm_support_sanlock())
-				daemon_global_set_type(LD_LM_SANLOCK);
-			else if (lm == LD_LM_IDM && lm_support_idm())
-				daemon_global_set_type(LD_LM_IDM);
-			else {
-				fprintf(stderr, "invalid gl-type option\n");
-				exit(EXIT_FAILURE);
-			}
+			optarg_gl_type = optarg;
 			break;
 		case 'i':
 			daemon_host_id = atoi(optarg);

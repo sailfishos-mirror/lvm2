@@ -533,7 +533,7 @@ int lockd_get_scan_global_mode(int *global_mode, const char **global_type)
 	}
 
 	if (locktype_sanlock && locktype_other) {
-		log_error("Shared VGs use different lock types: global protection is not available.");
+		log_error("Shared VGs use different lock types: global protection is not available until resolved.");
 		return 0;
 	}
 
@@ -555,7 +555,7 @@ int lockd_get_scan_global_mode(int *global_mode, const char **global_type)
 	*global_mode = gm2 ? LOCKD_GLOBAL_MODE_2 : LOCKD_GLOBAL_MODE_1;
 	*global_type = lvmcache_get_lock_type();
 	if (!*global_type) {
-		log_error("Shared VGs use different lock types: global protection is not available.");
+		log_error("Shared VGs use different lock types: global protection is not available until resolved.");
 		return 0;
 	}
 	return 1;
@@ -2409,7 +2409,7 @@ int lockd_get_start_result(struct cmd_context *cmd, const char *vg_name, int *re
  */
 
 static int _lockd_global(struct cmd_context *cmd, const char *def_mode,
-			 int global_mode, const char *global_vgname)
+			 int global_mode, const char *global_type, const char *global_vgname)
 {
 	struct owner owner = { 0 };
 	char opt_buf[64] = {};
@@ -2470,7 +2470,7 @@ static int _lockd_global(struct cmd_context *cmd, const char *def_mode,
 	log_debug("lockd global %s", mode);
 
 	if (!_lockd_request(cmd, "lock_gl",
-			      NULL, NULL, NULL, NULL, NULL, NULL, mode, opts,
+			      NULL, global_type, NULL, NULL, NULL, NULL, mode, opts,
 			      global_mode, global_vgname,
 			      NULL, &result, &result_flags, &owner, NULL)) {
 		/* No result from lvmlockd, it is probably not running. */
@@ -2534,6 +2534,7 @@ static int _lockd_global(struct cmd_context *cmd, const char *def_mode,
 
 	if (result == -ENOLS ||
 	    result == -EGMMIX ||
+	    result == -EGLTMIX ||
 	    result == -ESTARTING ||
 	    result == -EVGKILLED ||
 	    result == -ELOCKIO ||
@@ -2553,6 +2554,8 @@ static int _lockd_global(struct cmd_context *cmd, const char *def_mode,
 			log_error("Global lock failed: check that global lockspace is started");
 		else if (result == -EGMMIX)
 			log_error("Global lock failed: global mode conflicts with the mode in use by lvmlockd");
+		else if (result == -EGLTMIX)
+			log_error("Global lock failed: shared VGs use different lock types; all shared VGs must use one lock type");
 		else if (result == -ELOCKIO)
 			log_error("Global lock failed: storage errors for sanlock leases");
 		else if (result == -EIOTIMEOUT)
@@ -2723,7 +2726,7 @@ int lockd_global_devices_lock(struct cmd_context *cmd, struct dm_list *devs,
 			return 1;
 		if (!_lockd_get_global_lock_vgname(global_mode, global_type, gl_vgname, sizeof(gl_vgname)))
 			return 0;
-		if (!_lockd_global(cmd, "ex", global_mode, gl_vgname))
+		if (!_lockd_global(cmd, "ex", global_mode, global_type, gl_vgname))
 			return 0;
 		*held = GLOBAL_DEVS_GL;
 		return 1;
@@ -2758,7 +2761,7 @@ int lockd_global_devices_lock(struct cmd_context *cmd, struct dm_list *devs,
 		}
 		if (!_lockd_get_global_lock_vgname(global_mode, global_type, gl_vgname, sizeof(gl_vgname)))
 			return 0;
-		if (!_lockd_global(cmd, "ex", global_mode, gl_vgname))
+		if (!_lockd_global(cmd, "ex", global_mode, global_type, gl_vgname))
 			return 0;
 		*held = GLOBAL_DEVS_GL;
 		return 1;
@@ -2774,7 +2777,7 @@ int lockd_global_devices_unlock(struct cmd_context *cmd, struct dm_list *devs,
 	if (held == GLOBAL_DEVS_PR)
 		return persist_global_devices_release(cmd, devs);
 	if (held == GLOBAL_DEVS_GL)
-		return _lockd_global(cmd, "un", LOCKD_GLOBAL_MODE_NONE, NULL);
+		return _lockd_global(cmd, "un", LOCKD_GLOBAL_MODE_NONE, NULL, NULL);
 	return 1;
 }
 
