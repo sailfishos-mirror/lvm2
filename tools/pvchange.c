@@ -35,9 +35,13 @@ static int _pvchange_lock_global(struct cmd_context *cmd, int argc, char **argv,
 		return 1;
 	}
 
-	/* With --select the args are not devices, so there are no devs to check. */
-	if ((!argc || arg_is_set(cmd, select_ARG)) && !arg_is_set(cmd, all_ARG)) {
-		log_error("Protecting orphan PVs with PR or the global lock requires explicit PV device arguments for pvchange of orphan PVs.");
+	/*
+	 * Without PV args (and without --all, which skips orphan PVs below),
+	 * the PVs to change are only found after processing begins, which is
+	 * too late for global protection.
+	 */
+	if (!argc && !arg_is_set(cmd, all_ARG)) {
+		log_error("Named PVs are required for global protection of orphans.");
 		return 0;
 	}
 

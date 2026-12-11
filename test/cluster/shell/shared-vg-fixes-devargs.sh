@@ -121,6 +121,13 @@ if [ "$uuid_before" != "$uuid_after" ]; then
     exit 1
 fi
 
+# With explicit PV arguments, --select may be used to filter the named
+# PVs: the devices are known, so the orphan PV can be protected with PR
+# or the global lock.  (Before the fix, --select was refused even with
+# PV arguments.  This selection matches nothing, so nothing is changed.)
+node1 "pvchange --allocatable y $dev3 --select 'pv_name=nomatch'"
+node1 "pvs --noheadings -o uuid $dev3" | grep -q "$uuid_after"
+
 echo "== Test 5 (M9): pvremove removes only the PV label =="
 
 # pvremove must not wipe or prompt about other signatures found on the
